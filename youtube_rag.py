@@ -144,15 +144,15 @@ class YouTubeRAG:
 
     def upload_to_gemini_file_search(self, file_paths: List[Path]) -> str:
         """
-        Upload transcript files to Gemini File Search
+        Upload transcript files to Gemini
 
         Args:
             file_paths: List of file paths to upload
 
         Returns:
-            File search store ID
+            Success status
         """
-        print("\n☁️  Uploading files to Gemini File Search...")
+        print("\n☁️  Uploading files to Gemini...")
 
         try:
             # Upload files to Gemini
@@ -163,8 +163,19 @@ class YouTubeRAG:
                 uploaded_files.append(uploaded_file)
                 time.sleep(0.5)  # Rate limiting
 
+            # Wait for files to be processed
+            print("\n⏳ Waiting for files to be processed...")
+            for uploaded_file in uploaded_files:
+                # Poll until file is ACTIVE
+                while uploaded_file.state.name == "PROCESSING":
+                    time.sleep(2)
+                    uploaded_file = genai.get_file(uploaded_file.name)
+
+                if uploaded_file.state.name == "FAILED":
+                    raise Exception(f"File processing failed: {uploaded_file.name}")
+
             self.uploaded_files = uploaded_files
-            print(f"✅ Uploaded {len(uploaded_files)} files to Gemini")
+            print(f"✅ All {len(uploaded_files)} files are ready!")
 
             return "files_uploaded"
 
@@ -185,25 +196,26 @@ class YouTubeRAG:
         print("Ask questions about the video transcripts!")
         print("Type 'quit' or 'exit' to end the conversation\n")
 
-        # Create model with file search
-        model = genai.GenerativeModel(
-            model_name="gemini-2.0-flash-exp",
-            tools=[{"file_search": {"dynamic_retrieval_config": {"dynamic_threshold": 0.7}}}]
-        )
+        # Create model - use gemini-1.5-pro or gemini-1.5-flash for file support
+        model = genai.GenerativeModel(model_name="gemini-1.5-flash")
 
-        # Start chat session
+        # Build initial message with all uploaded files
+        initial_parts = [f"I've uploaded {len(self.uploaded_files)} video transcripts from the YouTube channel '{channel_name}'. Please help me answer questions about these videos."]
+
+        # Add all uploaded files to the initial message
+        initial_parts.extend(self.uploaded_files)
+
+        # Start chat session with files in initial context
         chat = model.start_chat(
             history=[
                 {
                     "role": "user",
-                    "parts": [
-                        {"text": f"I've uploaded transcripts from the YouTube channel '{channel_name}'. Please help me find information from these videos."}
-                    ] + [{"file_data": {"file_uri": f.uri, "mime_type": f.mime_type}} for f in self.uploaded_files]
+                    "parts": initial_parts
                 },
                 {
                     "role": "model",
                     "parts": [
-                        {"text": f"I've processed the transcripts from {len(self.uploaded_files)} videos from the channel '{channel_name}'. I'm ready to answer your questions about the content!"}
+                        f"I've received and processed the transcripts from {len(self.uploaded_files)} videos from the channel '{channel_name}'. I'm ready to answer your questions about the content! What would you like to know?"
                     ]
                 }
             ]
